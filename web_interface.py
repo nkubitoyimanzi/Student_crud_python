@@ -311,9 +311,10 @@ class Handler(BaseHTTPRequestHandler):
         total_pages = (total + per_page - 1) // per_page
         if total_pages < 1:
             total_pages = 1  
-
-        rows = ""
-        rows = "<tr><td colspan='4'>No students found.</td></tr>"
+            rows = "<tr><td colspan='4'>No students found.</td></tr>"
+        else:
+           rows = ""
+        
         for student in get_students_page(page, per_page, search):
             rows = rows + "<tr>"
             rows = rows + "<td>" + str(student["id"]) + "</td>"

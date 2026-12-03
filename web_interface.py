@@ -1,10 +1,12 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlparse, quote
 from html import escape
 from database import initialize_database
 from repository import (get_students, create_student,
                         update_student, delete_student, get_one_student,
-                        student_count, get_students_page)
+                        student_count, get_students_page,
+                        get_user_by_username)
+
 CSS = """
 :root {
     --primary: #4f46e5;
@@ -263,7 +265,15 @@ a.page:hover {
     flex-shrink: 0;
 }
 
-
+.error {
+    background: #fef2f2;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin: 0 0 16px 0;
+    font-size: 14px;
+}
 """
 
 
@@ -276,12 +286,13 @@ class Handler(BaseHTTPRequestHandler):
         if page_text.isdigit() and int(page_text) >= 1:
             page = int(page_text)
         else:
-            page = 1  
+            page = 1
 
         student = None
         if url.path == "/update":
             student_id = int(parse_qs(url.query)["id"][0])
             student = get_one_student(student_id)
+
         if student is None:
             title = "Add student"
             action = "/add"
@@ -289,14 +300,13 @@ class Handler(BaseHTTPRequestHandler):
             hidden_id = ""
             name_value = ""
             age_value = ""
-
         else:
             title = "Update student"
             action = "/update"
             button = "Update"
             hidden_id = "<input type='hidden' name='id' value='" + \
                 str(student["id"]) + "'>"
-            name_value = student["name"]
+            name_value = escape(student["name"])
             age_value = student["age"]
 
         params = parse_qs(url.query)
@@ -304,23 +314,32 @@ class Handler(BaseHTTPRequestHandler):
         if "search" in params:
             search = params["search"][0].strip()
         else:
-            search = ""    
+            search = ""
+        if "error" in params:
+            error_text = escape(params["error"][0])
+        else:
+            error_text = ""
+
+        if error_text != "":
+            error_html = "<p class='error'>" + error_text + "</p>"
+        else:
+            error_html = ""
 
         total = student_count(search)
         search_value = escape(search)
         total_pages = (total + per_page - 1) // per_page
         if total_pages < 1:
-            total_pages = 1  
+            total_pages = 1
             rows = "<tr><td colspan='4'>No students found.</td></tr>"
         else:
-           rows = ""
-        
+            rows = ""
+
         for student in get_students_page(page, per_page, search):
             rows = rows + "<tr>"
             rows = rows + "<td>" + str(student["id"]) + "</td>"
             rows = rows + "<td><div class='name-cell'><span class='avatar'>" + \
-                student["name"][:1].upper() + "</span>" + \
-                student["name"] + "</div></td>"
+                escape(student["name"][:1].upper()) + "</span>" + \
+                escape(student["name"]) + "</div></td>"
             rows = rows + "<td>" + str(student["age"]) + "</td>"
             rows = rows + "<td><div class='actions'>"
             rows = rows + "<a class='btn-edit' href='/update?id=" + \
@@ -332,6 +351,7 @@ class Handler(BaseHTTPRequestHandler):
             rows = rows + "</form>"
             rows = rows + "</div></td>"
             rows = rows + "</tr>"
+
         links = ""
         for number in range(1, total_pages + 1):
             if number == page:
@@ -348,7 +368,7 @@ class Handler(BaseHTTPRequestHandler):
         <input type="text" name="name" value="{name_value}"><br>
         <label>Age:</label><br>
         <input type="text" name="age" value="{age_value}"><br>
-              <div class="form-actions">
+        <div class="form-actions">
             <button type="submit">{button}</button>
             <a class="btn-cancel" href="/">Cancel</a>
         </div>
@@ -358,27 +378,47 @@ class Handler(BaseHTTPRequestHandler):
 
         table_card = f"""
 <div class="card">
-      <div class="card-header">
+    <div class="card-header">
         <h2>Students</h2>
         <a class="btn-primary" href="/add">+ Add Student</a>
     </div>
-    
-     <form class="search-form" method="get" action="/">
-     <input type="text" name="search" value="{search_value}" placeholder="Search by name">
+
+    <form class="search-form" method="get" action="/">
+        <input type="text" name="search" value="{search_value}" placeholder="Search by name">
         <button type="submit">Search</button>
     </form>
-    
+
     <table>
         <tr><th>ID</th><th>Name</th><th>Age</th><th>Actions</th></tr>
         {rows}
-        
     </table>
     <div class="pagination">{links}</div>
 </div>
 """
 
+        register_card = f"""
+<div class="card">
+    <h2>Create account</h2>
+    {error_html}
+    <form method="post" action="/register">
+        <label>Username:</label><br>
+        <input type="text" name="username" placeholder="Username" autocomplete="off"><br>
+        <label>Password:</label><br>
+        <input type="password" name="password" placeholder="Password"><br>
+        <label>Confirm password:</label><br>
+        <input type="password" name="confirm" placeholder="Confirm password"><br>
+        <div class="form-actions">
+            <button type="submit">Register</button>
+            <a class="btn-cancel" href="/">Cancel</a>
+        </div>
+    </form>
+</div>
+"""
+
         if url.path == "/":
             middle = table_card
+        elif url.path == "/register":
+            middle = register_card
         else:
             middle = form_card
 
@@ -407,7 +447,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(length).decode("utf-8")
-        form = parse_qs(body)
+        form = parse_qs(body, keep_blank_values=True)
 
         if self.path == "/add":
             name = form["name"][0]
@@ -423,6 +463,29 @@ class Handler(BaseHTTPRequestHandler):
             name = form["name"][0]
             age = int(form["age"][0])
             update_student(student_id, name, age)
+
+        elif self.path == "/register":
+            username = form["username"][0].strip()
+            password = form["password"][0]
+            confirm = form["confirm"][0]
+
+            error = ""
+            if username == "":
+                error = "Username cannot be empty."
+            elif len(password) < 6:
+                error = "Password must be at least 6 characters."
+            elif password != confirm:
+                error = "Passwords do not match."
+            elif get_user_by_username(username) is not None:
+                error = "That username is already taken."
+
+            if error != "":
+                self.send_response(303)
+                self.send_header("Location", "/register?error=" + quote(error))
+                self.end_headers()
+                return
+
+            print("All checks passed for", username)    
 
         self.send_response(303)
         self.send_header("Location", "/")

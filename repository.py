@@ -46,3 +46,19 @@ def student_count(search=""):
             "SELECT COUNT(*) FROM students WHERE name LIKE ?",
             ("%" + search + "%",),
         ).fetchone()[0]        
+
+def create_user(username, password_hash):
+    with get_connection() as connection:
+        cursor = connection.execute(
+            "INSERT INTO users (username, password_hash) VALUES (?, ?)",
+            (username, password_hash),
+        )
+        return cursor.lastrowid
+
+
+def get_user_by_username(username):
+    with get_connection() as connection:
+        return connection.execute(
+            "SELECT * FROM users WHERE username = ?",
+            (username,),
+        ).fetchone()

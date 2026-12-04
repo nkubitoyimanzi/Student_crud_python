@@ -2,11 +2,12 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse, quote
 from html import escape
 from database import initialize_database
-from auth import hash_pass
+from auth import hash_pass, check_pass
 from repository import (get_students, create_student,
                         update_student, delete_student, get_one_student,
                         student_count, get_students_page,
-                        get_user_by_username, create_user)
+                         get_user_by_username, create_user,
+                        create_session, get_user_by_token, delete_session)
 
 CSS = """
 :root {
@@ -336,12 +337,59 @@ nav_html = """
         <a class="nav-button" href="/register">Register</a>
     </div>
     </div>
+
+    .nav-user {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--muted);
+}
+
 """
+
 
 class Handler(BaseHTTPRequestHandler):
 
+    def redirect(self, location):
+        self.send_response(303)
+        self.send_header("Location", location)
+        self.end_headers()
+
+    def get_token(self):
+        cookie_header = self.headers.get("Cookie", "")
+        for part in cookie_header.split(";"):
+            part = part.strip()
+            if part.startswith("session="):
+                return part[len("session="):]
+        return ""
+
+    def get_current_user(self):
+        token = self.get_token()
+        if token == "":
+            return None
+        return get_user_by_token(token)   
+    
+
     def do_GET(self):
-        url = urlparse(self.path)
+        url = urlparse(self.path) 
+
+        if url.path == "/logout":
+            delete_session(self.get_token())
+            self.send_response(303)
+            self.send_header("Set-Cookie", "session=; Max-Age=0; Path=/")
+            self.send_header("Location", "/login?ok=" + quote("You are logged out."))
+            self.end_headers()
+            return
+
+        user = self.get_current_user()
+
+        if user is None and url.path not in ("/login", "/register"):
+            self.redirect("/login?error=" + quote("Please log in first."))
+            return
+
+        if user is not None and user["role"] != "admin" and url.path in ("/add", "/update"):
+            self.redirect("/?error=" + quote("Only admins can do that."))
+            return
+        
         per_page = 5
 
         page_text = parse_qs(url.query).get("page", ["1"])[0]
@@ -352,7 +400,8 @@ class Handler(BaseHTTPRequestHandler):
 
         student = None
         if url.path == "/update":
-            student_id = int(parse_qs(url.query)["id"][0])
+            student_id = int(parse_qs
+            (url.query)["id"][0])
             student = get_one_student(student_id)
 
         if student is None:
@@ -388,16 +437,28 @@ class Handler(BaseHTTPRequestHandler):
             error_html = ""
 
         if "ok" in params:
-             ok_html = "<p class='success'>" + escape(params["ok"][0]) + "</p>"
+            ok_html = "<p class='success'>" + escape(params["ok"][0]) + "</p>"
         else:
             ok_html = ""
+
+        is_admin = user is not None and user["role"] == "admin"
+
+        if is_admin:
+            add_button = '<a class="btn-primary" href="/add">+ Add Student</a>'
+            actions_th = "<th>Actions</th>"
+            column_count = 4
+        else:
+            add_button = ""
+            actions_th = ""
+            column_count = 3
+
 
         total = student_count(search)
         search_value = escape(search)
         total_pages = (total + per_page - 1) // per_page
         if total_pages < 1:
             total_pages = 1
-            rows = "<tr><td colspan='4'>No students found.</td></tr>"
+            rows = "<tr><td colspan='" + str(column_count) + "'>No students found.</td></tr>"
         else:
             rows = ""
 
@@ -408,23 +469,25 @@ class Handler(BaseHTTPRequestHandler):
                 escape(student["name"][:1].upper()) + "</span>" + \
                 escape(student["name"]) + "</div></td>"
             rows = rows + "<td>" + str(student["age"]) + "</td>"
-            rows = rows + "<td><div class='actions'>"
-            rows = rows + "<a class='btn-edit' href='/update?id=" + \
-                str(student["id"]) + "'>Edit</a>"
-            rows = rows + "<form method='post' action='/delete'>"
-            rows = rows + "<input type='hidden' name='id' value='" + \
-                str(student["id"]) + "'>"
-            rows = rows + "<button type='submit' class='btn-delete'>Delete</button>"
-            rows = rows + "</form>"
-            rows = rows + "</div></td>"
+            if is_admin:
+                rows = rows + "<td><div class='actions'>"
+                rows = rows + "<a class='btn-edit' href='/update?id=" + \
+                    str(student["id"]) + "'>Edit</a>"
+                rows = rows + "<form method='post' action='/delete'>"
+                rows = rows + "<input type='hidden' name='id' value='" + \
+                    str(student["id"]) + "'>"
+                rows = rows + "<button type='submit' class='btn-delete'>Delete</button>"
+                rows = rows + "</form>"
+                rows = rows + "</div></td>"
             rows = rows + "</tr>"
-
         links = ""
         for number in range(1, total_pages + 1):
             if number == page:
-                links = links + "<span class='page current'>" + str(number) + "</span>"
+                links = links + "<span class='page current'>" + \
+                    str(number) + "</span>"
             else:
-                links = links + "<a class='page' href='/?page=" + str(number) + "'>" + str(number) + "</a>"
+                links = links + "<a class='page' href='/?page=" + \
+                    str(number) + "'>" + str(number) + "</a>"
 
         form_card = f"""
 <div class="card">
@@ -447,8 +510,10 @@ class Handler(BaseHTTPRequestHandler):
 <div class="card">
     <div class="card-header">
         <h2>Students</h2>
-        <a class="btn-primary" href="/add">+ Add Student</a>
+                {add_button}
     </div>
+
+    {error_html}
 
     <form class="search-form" method="get" action="/">
         <input type="text" name="search" value="{search_value}" placeholder="Search by name">
@@ -456,7 +521,7 @@ class Handler(BaseHTTPRequestHandler):
     </form>
 
     <table>
-        <tr><th>ID</th><th>Name</th><th>Age</th><th>Actions</th></tr>
+        <tr><th>ID</th><th>Name</th><th>Age</th>{actions_th}</tr>
         {rows}
     </table>
     <div class="pagination">{links}</div>
@@ -511,6 +576,29 @@ class Handler(BaseHTTPRequestHandler):
         else:
             middle = form_card
 
+        if user is None:
+            nav_html = """
+<div class="nav">
+    <a href="/">Students</a>
+    <div class="nav-right">
+        <a href="/login">Login</a>
+        <a class="nav-button" href="/register">Register</a>
+    </div>
+</div>
+"""
+        else:
+            who = escape(user["username"])
+            role_name = escape(user["role"])
+            nav_html = f"""
+<div class="nav">
+    <a href="/">Students</a>
+    <div class="nav-right">
+        <span class="nav-user">{who} ({role_name})</span>
+        <a class="nav-button" href="/logout">Logout</a>
+    </div>
+</div>
+"""            
+
         page = f"""<!DOCTYPE html>
 <html>
 <head>
@@ -542,6 +630,16 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(length).decode("utf-8")
         form = parse_qs(body, keep_blank_values=True)
 
+        user = self.get_current_user()
+
+        if self.path in ("/add", "/update", "/delete"):
+            if user is None:
+                self.redirect("/login?error=" + quote("Please log in first."))
+                return
+            if user["role"] != "admin":
+                self.redirect("/?error=" + quote("Only admins can do that."))
+                return
+
         if self.path == "/add":
             name = form["name"][0]
             age = int(form["age"][0])
@@ -556,6 +654,22 @@ class Handler(BaseHTTPRequestHandler):
             name = form["name"][0]
             age = int(form["age"][0])
             update_student(student_id, name, age)
+
+        elif self.path == "/login":
+            username = form["username"][0].strip()
+            password = form["password"][0]
+            found = get_user_by_username(username)
+
+            if found is None or not check_pass(password, found["password_hash"]):
+                self.redirect("/login?error=" + quote("Wrong username or password."))
+                return
+
+            token = create_session(found["id"])
+            self.send_response(303)
+            self.send_header("Set-Cookie", "session=" + token + "; HttpOnly; Path=/; SameSite=Lax")
+            self.send_header("Location", "/")
+            self.end_headers()
+            return
 
         elif self.path == "/register":
             username = form["username"][0].strip()
@@ -581,9 +695,10 @@ class Handler(BaseHTTPRequestHandler):
             create_user(username, hash_pass(password), "instructor")
 
             self.send_response(303)
-            self.send_header("Location", "/login?ok=" + quote("Account created successfully."))
+            self.send_header("Location", "/login?ok=" +
+                             quote("Account created successfully."))
             self.end_headers()
-            return   
+            return
 
         self.send_response(303)
         self.send_header("Location", "/")

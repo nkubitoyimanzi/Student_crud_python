@@ -47,11 +47,11 @@ def student_count(search=""):
             ("%" + search + "%",),
         ).fetchone()[0]        
 
-def create_user(username, password_hash):
+def create_user(username, password_hash, role="instructor"):
     with get_connection() as connection:
         cursor = connection.execute(
-            "INSERT INTO users (username, password_hash) VALUES (?, ?)",
-            (username, password_hash),
+            "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
+            (username, password_hash, role),
         )
         return cursor.lastrowid
 

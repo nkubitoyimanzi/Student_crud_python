@@ -41,14 +41,11 @@ def initialize_database():
         """)
 
         connection.execute("""
-             CREATE TABLE IF NOT EXISTS users (
-             id INTEGER PRIMARY KEY AUTOINCREMENT,
-             name TEXT NOT NULL,
-             password_hash TEXT NOT NULL,
-             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-
-             )
-
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'instructor',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
         """)
-
-

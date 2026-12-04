@@ -2,10 +2,11 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse, quote
 from html import escape
 from database import initialize_database
+from auth import hash_pass
 from repository import (get_students, create_student,
                         update_student, delete_student, get_one_student,
                         student_count, get_students_page,
-                        get_user_by_username)
+                        get_user_by_username, create_user)
 
 CSS = """
 :root {
@@ -274,10 +275,71 @@ a.page:hover {
     margin: 0 0 16px 0;
     font-size: 14px;
 }
+.success {
+    background: #f0fdf4;
+    color: #15803d;
+    border: 1px solid #bbf7d0;
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin: 0 0 16px 0;
+    font-size: 14px;
+}
+
+.nav {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 24px;
+}
+.nav a {
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
+}
+.nav a:hover {
+    color: var(--primary);
+}
+.nav-right {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+.nav a.nav-button {
+    padding: 8px 14px;
+    border-radius: 8px;
+    color: white;
+    background: var(--primary);
+}
+.nav a.nav-button:hover {
+    color: white;
+    background: var(--primary-dark);
+}
+.hint {
+    margin: 18px 0 0 0;
+    font-size: 14px;
+    color: var(--muted);
+}
+.hint a {
+    color: var(--primary);
+    font-weight: 600;
+    text-decoration: none;
+}
+
 """
 
+nav_html = """
+    <div class="nav">
+    <a href="/">Students</a>
+    <div class="nav-right">
+        <a href="/login">Login</a>
+        <a class="nav-button" href="/register">Register</a>
+    </div>
+    </div>
+"""
 
 class Handler(BaseHTTPRequestHandler):
+
     def do_GET(self):
         url = urlparse(self.path)
         per_page = 5
@@ -324,6 +386,11 @@ class Handler(BaseHTTPRequestHandler):
             error_html = "<p class='error'>" + error_text + "</p>"
         else:
             error_html = ""
+
+        if "ok" in params:
+             ok_html = "<p class='success'>" + escape(params["ok"][0]) + "</p>"
+        else:
+            ok_html = ""
 
         total = student_count(search)
         search_value = escape(search)
@@ -399,6 +466,7 @@ class Handler(BaseHTTPRequestHandler):
         register_card = f"""
 <div class="card">
     <h2>Create account</h2>
+    {ok_html}
     {error_html}
     <form method="post" action="/register">
         <label>Username:</label><br>
@@ -412,6 +480,25 @@ class Handler(BaseHTTPRequestHandler):
             <a class="btn-cancel" href="/">Cancel</a>
         </div>
     </form>
+    <p class="hint">Already have an account? <a href="/login">Login</a></p>
+</div>
+"""
+        login_card = f"""
+<div class="card">
+    <h2>Login</h2>
+    {ok_html}
+    {error_html}
+    <form method="post" action="/login">
+        <label>Username:</label><br>
+        <input type="text" name="username" placeholder="Your username" autocomplete="off"><br>
+        <label>Password:</label><br>
+        <input type="password" name="password" placeholder="Your password"><br>
+        <div class="form-actions">
+            <button type="submit">Login</button>
+            <a class="btn-cancel" href="/">Cancel</a>
+        </div>
+    </form>
+    <p class="hint">No account yet? <a href="/register">Register</a></p>
 </div>
 """
 
@@ -419,6 +506,8 @@ class Handler(BaseHTTPRequestHandler):
             middle = table_card
         elif url.path == "/register":
             middle = register_card
+        elif url.path == "/login":
+            middle = login_card
         else:
             middle = form_card
 
@@ -431,6 +520,10 @@ class Handler(BaseHTTPRequestHandler):
 </head>
 <body>
 <div class="container">
+
+<div class="container">
+
+{nav_html}
 
 <h1>Student Manager</h1>
 {middle}
@@ -485,7 +578,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
 
-            print("All checks passed for", username)    
+            create_user(username, hash_pass(password), "instructor")
+
+            self.send_response(303)
+            self.send_header("Location", "/login?ok=" + quote("Account created successfully."))
+            self.end_headers()
+            return   
 
         self.send_response(303)
         self.send_header("Location", "/")
